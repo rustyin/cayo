@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Cayo: what they will notice, in plain words.
 
+## 0.6.0
+
+### New
+
+- Every five minutes the pet fetches a friend. They throw a ball over the clock and dance, until the next minute comes and the friend goes home. Somebody else comes each time.
+
+### Better
+
+- The clock of the Dynamic Island is in the middle, and the pet lives on both sides of it. It changes sides behind the clock.
+- The mark of a hungry pet no longer covers the time.
+
 ## 0.5.0
 
 The first version called Cayo. Everything below it was released as [Smooth](https://github.com/fursonek/smooth).

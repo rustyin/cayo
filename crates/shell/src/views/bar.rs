@@ -106,6 +106,10 @@ fn notch_clock(ui: &Ui, x: f32, h: f32) {
     };
     let y = ((h - 5.0 * TICK) / 2.0).round();
     let dot = |x: f32, y: f32, col| ui.p.fill(rect(x, y, TICK + 0.2, TICK + 0.2), 0.0, col);
+    if st.stroll.x > 1.0 && st.keep.pet.kind.is_some() {
+        // Somebody is behind it: a shade, so that it can still be read.
+        ui.p.fill(rect(x - 3.0, 1.0, CLOCK + 6.0, h - 3.0), 5.0, if ui.c.dark { Color::BLACK } else { ui.c.solid }.alpha(0.62));
+    }
     for (d, at) in st.stroll.digits(smooth_core::date::minutes(st.now) as u16, of).iter().zip([0.0, 4.0, 10.0, 14.0]) {
         let Some(bits) = d.n.map(|n| DIGITS[n as usize % 10]) else { continue };
         for i in (0..15).filter(|i| bits >> (14 - i) & 1 == 1) {
@@ -149,25 +153,48 @@ pub fn draw(ui: &mut Ui, i: Island) {
     }
     let clock = st.cfg.notch.clock;
     let w = den(st).0;
-    if clock {
-        // Where the pet ends its way.
-        notch_clock(ui, if st.keep.pet.kind.is_some() { w - 20.0 - CLOCK } else { ((w - CLOCK) / 2.0).round() }, h);
-    }
+    let mid = ((w - CLOCK) / 2.0).round();
     if let Some(k) = st.keep.pet.kind {
         let (s, wide) = (&st.stroll, smooth_core::play::WIDE as f32 * DOT);
-        // Room for what it says beside it.
-        let way = w - 44.0 - wide - if clock { CLOCK + 2.0 } else { 0.0 };
-        let x = 22.0 + s.x * way;
-        if let Some((at, up)) = s.ball() {
-            // In front of its feet.
-            let side = if s.left { -4.0 } else { wide + 4.0 };
-            ui.p.circle((22.0 + at * way + side).clamp(8.0, 22.0 + way + wide + 4.0), h - 6.0 - up * DOT, 3.0, c.accent);
+        // The clock is in the middle, with room on both sides. Without one there is room for what the pet says beside it.
+        let from = if clock { 11.0 } else { 22.0 };
+        let way = if clock { (mid - 3.0 - wide - from).max(0.0) } else { w - 2.0 * from - wide };
+        let place = |x: f32, far: bool| {
+            let a = match x {
+                x if x < 0.0 => from + x * (from + wide + 2.0),
+                x if x > 1.0 => from + way + (x - 1.0) * (w - wide - 2.0 * (from + way)),
+                x => from + x * way,
+            };
+            if far {
+                w - wide - a
+            } else {
+                a
+            }
+        };
+        let (x, left) = (place(s.x, s.far), s.left != s.far);
+        if let Some(f) = s.friend {
+            super::extra::pet(ui.p, s.guest(k), place(f.x, f.far), h - 3.0, DOT, s.friend_pose(f));
         }
         super::extra::alive(ui, k, x, h - 3.0, DOT);
-        if st.keep.pet.feels(st.utc()).0 < 0.25 {
-            // Hungry.
-            ui.p.circle(if s.left { x - 5.0 } else { x + wide + 5.0 }, 7.0, 2.5, c.warn);
+        if clock {
+            // Whoever changes sides does so behind it.
+            notch_clock(ui, mid, h);
         }
+        if let Some((at, up)) = s.ball() {
+            // In front of its feet.
+            let side = if left { -4.0 } else { wide + 4.0 };
+            ui.p.circle((place(at, s.far) + side).clamp(8.0, w - 8.0), h - 6.0 - up * DOT, 3.0, c.accent);
+        }
+        if let (Some((to, up)), Some(f)) = (s.throw(), s.friend) {
+            let (a, b) = (x + wide / 2.0, place(f.x, f.far) + wide / 2.0);
+            ui.p.circle(a + (b - a) * to, h - 6.0 - up * DOT, 3.0, c.accent);
+        }
+        if st.keep.pet.feels(st.utc()).0 < 0.25 && s.x <= 1.0 {
+            // Hungry. Never on the clock.
+            ui.p.circle(if if clock { !s.far } else { left } { x - 5.0 } else { x + wide + 5.0 }, 7.0, 2.5, c.warn);
+        }
+    } else if clock {
+        notch_clock(ui, mid, h);
     }
 }
 

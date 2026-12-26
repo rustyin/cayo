@@ -102,6 +102,12 @@ pub enum Mood {
     Knock,
     /// After a ball.
     Ball,
+    /// Behind the clock to the other side.
+    Cross,
+    /// Out of sight, to get a friend.
+    Fetch,
+    /// With the friend, over the clock.
+    Together,
 }
 /// What happens to the clock when the pet knocks against it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,9 +127,19 @@ pub struct Digit {
     pub seen: f32,
 }
 #[derive(Clone, Copy, Debug)]
-pub struct Stroll {
-    /// From 0 to 1.
+pub struct Friend {
+    /// As that of the pet, on its own side.
     pub x: f32,
+    pub far: bool,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Stroll {
+    /// From 0 to 1, where the clock is if there is one. At -1 it is out of sight, at 2 on the other side of the clock.
+    pub x: f32,
+    /// It lives on the right of the clock now, and everything is the other way round.
+    pub far: bool,
+    /// Here when the minutes can be divided by five.
+    pub friend: Option<Friend>,
     pub left: bool,
     pub mood: Mood,
     /// Pictures shown since the mood began, those still to come, and all of them.
@@ -140,7 +156,7 @@ pub struct Stroll {
 }
 impl Default for Stroll {
     fn default() -> Self {
-        Stroll { x: 0.1, left: false, mood: Mood::Rest, at: 0, more: 8, clock: 0, dice: 0x9e37_79b9_7f4a_7c15, shown: None, time: 0, trick: Trick::Bounce, hit: None }
+        Stroll { x: 0.1, far: false, friend: None, left: false, mood: Mood::Rest, at: 0, more: 8, clock: 0, dice: 0x9e37_79b9_7f4a_7c15, shown: None, time: 0, trick: Trick::Bounce, hit: None }
     }
 }
 /// How it stands: heights in dots, `tall` as a factor.
@@ -165,7 +181,35 @@ impl Stroll {
     }
     /// Somebody was nice to it.
     pub fn cheer(&mut self) {
-        self.begin(Mood::Cheer, 40);
+        // Not halfway to somewhere else.
+        if (0.0..=1.0).contains(&self.x) {
+            self.begin(Mood::Cheer, 40);
+        }
+    }
+    /// On the hour, and every five minutes after it.
+    fn party(&self) -> bool {
+        self.shown.is_some_and(|s| s == self.time && s % 5 == 0)
+    }
+    /// The friend goes home once the next minute is on the clock.
+    fn over(&self) -> bool {
+        !self.party() && !matches!(self.mood, Mood::Dash | Mood::Knock)
+    }
+    /// The friend walks in behind the pet, and out again when its time is over.
+    fn mind_the_friend(&mut self) {
+        let over = self.over();
+        let (x, far, at) = (self.x, self.far, self.at as f32);
+        let Some(f) = &mut self.friend else { return };
+        let to = match self.mood {
+            _ if over => -1.0,
+            // A step behind.
+            Mood::Cross if f.far == far => (x - 0.9).clamp(-1.0, 0.6),
+            Mood::Together => 0.6 + 0.35 * (at * 0.11).cos(),
+            _ => f.x.max(0.6),
+        };
+        f.x += (to - f.x).clamp(-0.08, 0.08);
+        if over && f.x <= -1.0 {
+            self.friend = None;
+        }
     }
     fn run_to_the_clock(&mut self, t: Trick) {
         self.trick = t;
@@ -175,7 +219,11 @@ impl Stroll {
     }
     fn mind_the_clock(&mut self, time: Option<u16>) {
         let Some(now) = time else {
-            (self.shown, self.hit) = (None, None);
+            (self.shown, self.hit, self.friend, self.far) = (None, None, None, false);
+            self.x = self.x.clamp(0.0, 1.0);
+            if matches!(self.mood, Mood::Cross | Mood::Fetch | Mood::Together) {
+                self.begin(Mood::Rest, 4);
+            }
             return;
         };
         self.time = now;
@@ -186,7 +234,7 @@ impl Stroll {
             // Somebody has to bring the new minute.
             // It finishes what it is playing first.
             Some(s) if (s + 1) % 1440 == now => {
-                if self.hit.is_none() {
+                if self.hit.is_none() && self.x <= 1.0 {
                     self.run_to_the_clock(Trick::Change);
                 }
             }
@@ -203,7 +251,7 @@ impl Stroll {
         let old = self.shown.map_or(new, &of);
         std::array::from_fn(|i| {
             let still = Digit { n: old[i], up: 0.0, seen: 1.0 };
-            if self.mood == Mood::Dance && self.hit.is_none() {
+            if (self.mood == Mood::Dance || self.dancing()) && self.hit.is_none() {
                 // They dance along.
                 return Digit { up: (self.clock as f32 * 0.42 - i as f32 * 1.3).sin().max(0.0) * 1.5, ..still };
             }
@@ -240,7 +288,10 @@ impl Stroll {
     pub fn tick(&mut self, music: bool, night: bool, time: Option<u16>) -> u64 {
         self.clock = self.clock.wrapping_add(1);
         self.mind_the_clock(time);
+        self.mind_the_friend();
         self.at += 1;
+        // There is less room beside a clock.
+        let k = if time.is_some() { 2.0 } else { 1.0 };
         if self.more == 0 {
             let mut d = Dice(self.dice);
             let n = d.next(100);
@@ -248,6 +299,14 @@ impl Stroll {
             self.dice = d.0;
             // It takes a breath only now and then, and never stays at the clock.
             match self.mood {
+                _ if self.party() => match self.friend {
+                    None => self.begin(Mood::Fetch, 200),
+                    Some(f) if f.far == self.far => self.begin(Mood::Cross, 200),
+                    // Until the next minute comes.
+                    _ => self.begin(Mood::Together, 1200),
+                },
+                // Bye!
+                Mood::Knock if self.friend.is_some() => self.begin(Mood::Cheer, 24),
                 Mood::Knock => {
                     self.left = true;
                     self.begin(Mood::Walk, 14 + long);
@@ -260,14 +319,18 @@ impl Stroll {
                 match n {
                     0..20 if time.is_some() && self.hit.is_none() => self.run_to_the_clock(if long % 2 == 0 { Trick::Bounce } else { Trick::Spin }),
                     20..50 if music => self.begin(Mood::Dance, 60 + long * 2),
-                    20..26 => self.begin(Mood::Sleep, 40 + long),
+                    20..25 => self.begin(Mood::Sleep, 40 + long),
                     26..34 if night => self.begin(Mood::Sleep, 40 + long),
-                    50..70 => self.begin(Mood::Ball, 80 + long * 2),
-                    70..77 => self.begin(Mood::Hop, 20),
-                    77..82 => self.begin(Mood::Look, 20),
+                    52..70 => self.begin(Mood::Ball, 80 + long * 2),
+                    70..75 => self.begin(Mood::Hop, 20),
+                    75..80 => self.begin(Mood::Look, 20),
+                    80..100 if time.is_some() => {
+                        self.left = false;
+                        self.begin(Mood::Cross, 200);
+                    }
                     _ => {
                         // Where there is more room.
-                        self.left = self.x > 0.6 || self.x > 0.4 && self.left;
+                        self.left = if time.is_some() { long % 3 == 0 } else { self.x > 0.6 || self.x > 0.4 && self.left };
                         self.begin(Mood::Walk, 24 + long * 2);
                     }
                 }
@@ -278,7 +341,7 @@ impl Stroll {
         }
         match self.mood {
             Mood::Dash => {
-                self.x = (self.x + 0.05).min(1.0);
+                self.x = (self.x + 0.05 * k).min(1.0);
                 if self.x >= 1.0 {
                     self.hit = Some(0);
                     self.begin(Mood::Knock, 16);
@@ -286,7 +349,12 @@ impl Stroll {
                 50
             }
             Mood::Walk => {
-                self.x += if self.left { -0.02 } else { 0.02 };
+                self.x += if self.left { -0.02 } else { 0.02 } * k;
+                if self.x > 1.0 && time.is_some() {
+                    // On to the other side of the clock.
+                    self.x = 1.0;
+                    self.begin(Mood::Cross, 200);
+                }
                 if !(0.0..=1.0).contains(&self.x) {
                     (self.x, self.left) = (self.x.clamp(0.0, 1.0), !self.left);
                 }
@@ -299,7 +367,10 @@ impl Stroll {
             Mood::Dance => {
                 // From one side to the other, a few steps back each time.
                 let ahead = self.at % 24 < 17;
-                self.x += if self.left == ahead { -0.013 } else { 0.013 };
+                if self.x >= 1.0 && time.is_some() && self.at > 40 {
+                    self.begin(Mood::Cross, 200);
+                }
+                self.x += if self.left == ahead { -0.013 } else { 0.013 } * k;
                 if !(0.0..=1.0).contains(&self.x) {
                     (self.x, self.left) = (self.x.clamp(0.0, 1.0), !self.left);
                 }
@@ -310,6 +381,38 @@ impl Stroll {
                 if (to - self.x).abs() > 0.04 {
                     self.left = to < self.x;
                     self.x = (self.x + (to - self.x).clamp(-0.032, 0.032)).clamp(0.0, 1.0);
+                }
+                50
+            }
+            Mood::Fetch => {
+                (self.left, self.x) = (true, self.x - 0.08);
+                if self.x <= -1.0 {
+                    self.x = -1.0;
+                    self.friend = Some(Friend { x: -1.0, far: self.far });
+                    self.begin(Mood::Cross, 200);
+                }
+                50
+            }
+            Mood::Cross => {
+                let before = self.x;
+                self.left = false;
+                self.x += if before < 1.0 { 0.08 } else { 0.05 };
+                if before <= 1.0 && self.x >= 1.0 && self.hit.is_none() {
+                    // The digits make way.
+                    (self.trick, self.hit) = (Trick::Bounce, Some(0));
+                }
+                if self.x >= 2.0 {
+                    (self.x, self.far, self.left) = (1.0, !self.far, true);
+                    self.begin(Mood::Walk, if self.friend.is_some() { 0 } else { 20 });
+                }
+                50
+            }
+            Mood::Together => {
+                self.left = false;
+                let to = 0.6 + 0.35 * (self.at as f32 * 0.09).sin();
+                self.x += (to - self.x).clamp(-0.05, 0.05);
+                if self.friend.is_none() {
+                    self.more = 0;
                 }
                 50
             }
@@ -326,6 +429,37 @@ impl Stroll {
         let t = (self.at as f32 * 0.024 + 0.2) % 2.0;
         Some((1.0 - (t - 1.0).abs(), (self.at as f32 * 0.33).sin().abs() * 5.0))
     }
+    /// They throw it for a while, and dance for a while.
+    fn dancing(&self) -> bool {
+        self.mood == Mood::Together && self.at % 224 >= 144
+    }
+    /// The ball between the two: how far it is from the pet to the friend, and how high in dots.
+    pub fn throw(&self) -> Option<(f32, f32)> {
+        if self.mood != Mood::Together || self.dancing() {
+            return None;
+        }
+        let t = (self.at % 36) as f32 / 18.0;
+        let to = 1.0 - (t - 1.0).abs();
+        Some((to, 4.0 + 5.5 * (4.0 * to * (1.0 - to)).sqrt()))
+    }
+    /// Who comes: somebody else each time.
+    pub fn guest(&self, own: Species) -> Species {
+        let others: Vec<_> = Species::ALL.into_iter().filter(|s| *s != own).collect();
+        // While it leaves, the next minute is there already.
+        others[self.shown.unwrap_or(self.time) as usize / 5 % others.len()]
+    }
+    /// How the friend stands.
+    pub fn friend_pose(&self, f: Friend) -> Pose {
+        let c = self.clock as f32 + 5.0;
+        let going = self.over();
+        let mut p = Pose { step: self.clock as usize / 3, left: going != f.far, up: (c * 1.05).sin().abs() * 0.5, wag: (c * 0.6).sin(), blink: self.clock % 37 < 2, ..Pose::default() };
+        if self.dancing() {
+            (p.tall, p.up) = (1.0 + (c * 0.63).sin() * 0.09, (c * 0.63).cos().max(0.0) * 1.2);
+        } else if self.throw().is_some_and(|b| b.0 > 0.8) {
+            p.up = 1.8;
+        }
+        p
+    }
     /// Nobody watches it, or it moved out: whatever the clock was going through is over. Returns whether that shows.
     pub fn leave(&mut self) -> bool {
         self.hit = None;
@@ -338,15 +472,16 @@ impl Stroll {
             let t = (self.at % n) as f32 / n as f32;
             (4.0 * t * (1.0 - t) * high, if t < 0.12 || t > 0.9 { 0.86 } else { 1.05 })
         };
-        let mut p = Pose { left: self.left, wag: (c * 0.35).sin() * 0.4, tall: 1.0 + (c * 0.4).sin() * 0.03, blink: self.clock % 31 < 2, lamp: self.clock % 16 < 11, ..Pose::default() };
+        let mut p = Pose { left: self.left != self.far, wag: (c * 0.35).sin() * 0.4, tall: 1.0 + (c * 0.4).sin() * 0.03, blink: self.clock % 31 < 2, lamp: self.clock % 16 < 11, ..Pose::default() };
         match self.mood {
             Mood::Rest | Mood::Look => {}
             Mood::Walk => (p.step, p.up, p.wag) = (self.at as usize / 3, (c * 1.05).sin().abs() * 0.4, (c * 0.8).sin() * 0.6),
-            Mood::Dash | Mood::Ball => (p.step, p.up, p.wag) = (self.at as usize / 2, (c * 1.5).sin().abs() * 0.7, c.sin()),
+            Mood::Dash | Mood::Ball | Mood::Cross | Mood::Fetch => (p.step, p.up, p.wag) = (self.at as usize / 2, (c * 1.5).sin().abs() * 0.7, c.sin()),
             Mood::Knock => ((p.up, p.tall), p.wag) = (jump(8, 2.0), c.sin()),
             Mood::Hop => (p.up, p.tall) = jump(10, 2.2),
             Mood::Cheer => ((p.up, p.tall), p.wag, p.blink) = (jump(8, 2.4), c.sin(), true),
-            Mood::Dance => (p.step, p.tall, p.wag, p.up) = (self.at as usize / 5, 1.0 + (c * 0.63).sin() * 0.09, (c * 0.63).sin(), (c * 0.63).cos().max(0.0) * 0.8),
+            Mood::Together if !self.dancing() => (p.step, p.up, p.wag) = (self.at as usize / 4, if self.throw().is_some_and(|b| b.0 < 0.2) { 1.8 } else { (c * 1.05).sin().abs() * 0.4 }, c.sin()),
+            Mood::Dance | Mood::Together => (p.step, p.tall, p.wag, p.up) = (self.at as usize / 5, 1.0 + (c * 0.63).sin() * 0.09, (c * 0.63).sin(), (c * 0.63).cos().max(0.0) * 0.8),
             Mood::Sleep => (p.blink, p.tall, p.wag, p.lamp) = (true, 0.9 + (c * 0.25).sin() * 0.04, 0.0, self.clock % 24 < 4),
         }
         p
@@ -356,6 +491,7 @@ impl Stroll {
         let s = match self.mood {
             Mood::Cheer => "♥",
             Mood::Dance => "♪",
+            Mood::Together if self.dancing() => "♪",
             Mood::Sleep => "z",
             _ => return None,
         };
@@ -780,7 +916,7 @@ mod tests {
             let (mut s, mut still, mut longest, mut beside, mut all) = (Stroll::default(), 0, 0, 0, 0);
             for _ in 0..20_000 {
                 let x = s.x;
-                let ms = s.tick(music, false, Some(600));
+                let ms = s.tick(music, false, Some(601));
                 all += ms;
                 beside += if s.x > 0.95 { ms } else { 0 };
                 still = if s.x == x && s.mood != Mood::Sleep { still + ms } else { 0 };
@@ -789,6 +925,53 @@ mod tests {
             assert!(longest < 9000, "{longest} ms without a step");
             assert!(beside * 4 < all, "{beside} of {all} ms next to the clock");
         }
+    }
+    #[test]
+    fn a_pet_lives_on_both_sides_of_the_clock() {
+        for music in [false, true] {
+            let (mut s, mut all, mut far, mut turns) = (Stroll::default(), 0, 0, 0);
+            for _ in 0..40_000 {
+                let was = s.far;
+                let ms = s.tick(music, false, Some(601));
+                all += ms;
+                far += if s.far { ms } else { 0 };
+                turns += u64::from(s.far != was);
+            }
+            assert!((30..70).contains(&(far * 100 / all)), "{far} of {all} ms on the right");
+            assert!(all / turns < 20_000, "every {} ms", all / turns);
+        }
+    }
+    #[test]
+    fn a_friend_comes_every_five_minutes() {
+        for m in 0..1440u16 {
+            let mut s = Stroll { dice: m as u64 * 977 + 1, ..Stroll::default() };
+            let (mut ms, mut played, mut before) = (0, 0, s.x);
+            while ms < 60_000 {
+                let far = s.far;
+                let t = s.tick(m % 2 == 0, false, Some(m));
+                ms += t;
+                assert!((-1.0..=2.0).contains(&s.x) && s.friend.is_none_or(|f| (-1.01..=1.0).contains(&f.x)));
+                assert!(s.far != far || (s.x - before).abs() < 0.11, "it does not jump");
+                before = s.x;
+                if s.mood == Mood::Together {
+                    assert!(s.friend.is_some_and(|f| f.far != s.far), "one on each side");
+                    played += t;
+                }
+            }
+            assert_eq!(played > 35_000, m % 5 == 0, "{played} ms at {m}");
+            // The next minute sends it home.
+            let mut bye = false;
+            for _ in 0..200 {
+                s.tick(false, false, Some((m + 1) % 1440));
+                bye |= s.mood == Mood::Cheer && s.friend.is_some();
+            }
+            assert!(s.friend.is_none() || (m + 1) % 5 == 0);
+            assert_eq!(bye, m % 5 == 0, "it says goodbye");
+            s.tick(false, false, None);
+            assert!(s.friend.is_none() && !s.far && (0.0..=1.0).contains(&s.x));
+        }
+        let guests: Vec<_> = (0..5).map(|i| Stroll { shown: Some(i * 5), ..Stroll::default() }.guest(Species::Robot)).collect();
+        assert_eq!(guests, Species::ALL[1..]);
     }
     #[test]
     fn the_clock_is_right_without_a_pet() {

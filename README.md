@@ -2,7 +2,7 @@
 <h1 align="center">Cayo</h1>
 <p align="center">A taskbar for Windows 11 with a Dynamic Island, and a little pet that lives in it.</p>
 
-![The pet runs after a ball in the notch, next to the clock](docs/images/pet.png)
+![The pet and a friend throw a ball over the clock in the notch](docs/images/pet.png)
 
 Cayo takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
@@ -10,7 +10,7 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 It is built on [Smooth](https://github.com/fursonek/smooth) by fursonek and its contributors: the bar, the pill, Start and
 the panels are their work. Cayo adds the Dynamic Island and what lives in it.
 
-> **State: 0.5, early.** It is careful with your taskbar, but has been used on very few computers.
+> **State: 0.6, early.** It is careful with your taskbar, but has been used on very few computers.
 > `cayo --try` starts it next to the normal taskbar and changes nothing.
 
 ## The Dynamic Island
@@ -18,6 +18,7 @@ the panels are their work. Cayo adds the Dynamic Island and what lives in it.
 Switch it on under *Settings → Dynamic Island*. The pill then hangs from the top of the screen like a part of it.
 
 - **A pet**: robot, cat, dog, bunny, chick or ghost. It walks, dances to your music, chases a ball, gets hungry, and brings the clock its next minute.
+  Every five minutes it fetches a friend to play with.
 - **Games**: Pet run, Snake, 2048, Pairs, Tic-tac-toe.
 - **Pages** for lyrics, notes, AI assistants, online wallpapers, and a converter for pictures, sound and films.
 - Colour, width, clock and the light that runs along the outline can all be changed.
